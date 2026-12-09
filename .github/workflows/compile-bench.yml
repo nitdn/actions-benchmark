@@ -1,0 +1,53 @@
+name: compile-bench
+
+on:
+  workflow_dispatch:
+    inputs:
+      iterations:
+        description: Timed compile iterations per runner
+        default: "5"
+  push:
+    branches: ['**']
+    paths: [bench/compile/**, .github/workflows/compile-bench.yml]
+
+permissions:
+  contents: read
+
+# A newer push to the same branch supersedes an unfinished benchmark run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compile:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: x86
+            runner: ubuntu-26.04
+          - label: arm
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install tools
+        run: command -v bc >/dev/null || (sudo apt-get update && sudo apt-get install -y --no-install-recommends bc)
+      - name: Run compile benchmark
+        run: bench/compile/run.sh "${{ matrix.label }}" 40 60 "${{ inputs.iterations || 5 }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compile-${{ matrix.label }}
+          path: results/*.json
+
+  summary:
+    needs: compile
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: compile-*
+          path: results
+          merge-multiple: true
+      - run: python3 bench/summarize.py results >> "$GITHUB_STEP_SUMMARY"
