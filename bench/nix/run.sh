@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Usage: run.sh <label> [iterations]
+# Each step runs one untimed-for-statistics warm-up first (reported as "warmup_s"), then <iterations> samples.
 # Measures, on the current machine:
 #   fetch  - downloading the flake inputs (nixpkgs tarball)
 #   eval   - evaluating the closure's derivation with a cold eval cache
@@ -8,7 +9,7 @@
 set -euo pipefail
 
 label="${1:?label required}"
-iters="${2:-3}"
+iters="${2:-10}"
 results="${RESULTS_DIR:-$PWD/results}"
 mkdir -p "$results"
 
@@ -27,18 +28,24 @@ printf 'fetch: %.2fs\n' "$fetch_t" >&2
 
 # 2. cold-cache evaluation
 eval_times=()
-for i in $(seq 1 "$iters"); do
+eval_warm=0
+for i in $(seq 0 "$iters"); do
   s=$(now)
   nix_ eval --no-eval-cache --raw "${attr}.drvPath" >/dev/null
   t=$(elapsed "$s")
-  printf 'eval %s: %.2fs\n' "$i" "$t" >&2
-  eval_times+=("$t")
+  if [ "$i" -eq 0 ]; then
+    eval_warm="$t"; printf 'eval warm-up (discarded): %.2fs\n' "$t" >&2
+  else
+    printf 'eval %s: %.2fs\n' "$i" "$t" >&2
+    eval_times+=("$t")
+  fi
 done
 
 # 3. substitution into an emptied store
 subst_times=()
+subst_warm=0
 size=0
-for i in $(seq 1 "$iters"); do
+for i in $(seq 0 "$iters"); do
   nix_ store gc >/dev/null 2>&1 || true
   # re-instantiate after gc (not timed) so only substitution is measured
   drv="$(nix_ eval --raw "${attr}.drvPath")"
@@ -46,19 +53,23 @@ for i in $(seq 1 "$iters"); do
   nix_ build --no-link --print-out-paths "${drv}^*" >/dev/null
   t=$(elapsed "$s")
   size=$(nix_ path-info -S "$(nix_ eval --raw "${attr}.outPath")" | awk '{print $2}')
-  printf 'substitute %s: %.2fs (closure %s bytes)\n' "$i" "$t" "$size" >&2
-  subst_times+=("$t")
+  if [ "$i" -eq 0 ]; then
+    subst_warm="$t"; printf 'substitute warm-up (discarded): %.2fs\n' "$t" >&2
+  else
+    printf 'substitute %s: %.2fs (closure %s bytes)\n' "$i" "$t" "$size" >&2
+    subst_times+=("$t")
+  fi
 done
 
-python3 - "$label" "$system" "$size" "$fetch_t" "$iters" "${eval_times[@]}" "${subst_times[@]}" \
+python3 - "$label" "$system" "$size" "$fetch_t" "$iters" "$eval_warm" "$subst_warm" "${eval_times[@]}" "${subst_times[@]}" \
   >"$results/nix-$label.json" <<'PY'
 import json, statistics, subprocess, sys
-label, system, size, fetch, n, *rest = sys.argv[1:]
+label, system, size, fetch, n, ew, sw, *rest = sys.argv[1:]
 n = int(n)
 ev = [float(x) for x in rest[:n]]
 su = [float(x) for x in rest[n:]]
-def stats(v):
-    return {"samples_s": v, "median_s": statistics.median(v), "min_s": min(v), "max_s": max(v)}
+def stats(v, warm):
+    return {"warmup_s": float(warm), "samples_s": v, "median_s": statistics.median(v), "min_s": min(v), "max_s": max(v)}
 print(json.dumps({
     "benchmark": "nix",
     "runner": label,
@@ -66,8 +77,8 @@ print(json.dumps({
     "nix": subprocess.check_output(["nix", "--version"], text=True).strip(),
     "closure_bytes": int(size),
     "fetch_inputs_s": float(fetch),
-    "eval": stats(ev),
-    "substitute": stats(su),
+    "eval": stats(ev, ew),
+    "substitute": stats(su, sw),
 }, indent=2))
 PY
 cat "$results/nix-$label.json"
