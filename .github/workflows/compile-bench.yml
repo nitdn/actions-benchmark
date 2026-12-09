@@ -30,7 +30,7 @@ jobs:
             runner: ubuntu-26.04-arm
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Install tools
         run: command -v bc >/dev/null || (sudo apt-get update && sudo apt-get install -y --no-install-recommends bc)
       - name: Run compile benchmark
@@ -44,7 +44,7 @@ jobs:
     needs: compile
     runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: actions/download-artifact@v4
         with:
           pattern: compile-*
