@@ -19,23 +19,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Lock nixpkgs once so both architectures evaluate and fetch the exact same revision.
-  lock:
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@v7
-      - uses: DeterminateSystems/nix-installer-action@main
-      - name: Ensure flake.lock
-        run: |
-          [ -f flake.lock ] || nix flake lock path:.
-          cat flake.lock
-      - uses: actions/upload-artifact@v4
-        with:
-          name: flake-lock
-          path: flake.lock
-
   nix:
-    needs: lock
     strategy:
       fail-fast: false
       matrix:
@@ -47,10 +31,9 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v4
-        with:
-          name: flake-lock
       - uses: DeterminateSystems/nix-installer-action@main
+      - name: Require committed flake.lock
+        run: test -f flake.lock
       # Deliberately no Nix cache action: it would hide the substitution cost being measured.
       - name: Run nix benchmark
         run: |
