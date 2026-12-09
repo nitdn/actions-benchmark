@@ -7,11 +7,16 @@ on:
         description: Timed compile iterations per runner
         default: "5"
   push:
-    branches: [main]
+    branches: ['**']
     paths: [bench/compile/**, .github/workflows/compile-bench.yml]
 
 permissions:
   contents: read
+
+# A newer push to the same branch supersedes an unfinished benchmark run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   compile:
@@ -20,14 +25,14 @@ jobs:
       matrix:
         include:
           - label: x86
-            runner: ubuntu-24.04
+            runner: ubuntu-26.04
           - label: arm
-            runner: ubuntu-24.04-arm
+            runner: ubuntu-26.04-arm
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       - name: Install tools
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bc
+        run: command -v bc >/dev/null || (sudo apt-get update && sudo apt-get install -y --no-install-recommends bc)
       - name: Run compile benchmark
         run: bench/compile/run.sh "${{ matrix.label }}" 40 60 "${{ inputs.iterations || 5 }}"
       - uses: actions/upload-artifact@v4
@@ -37,7 +42,7 @@ jobs:
 
   summary:
     needs: compile
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

@@ -7,16 +7,21 @@ on:
         description: Timed iterations per step and runner
         default: "3"
   push:
-    branches: [main]
+    branches: ['**']
     paths: [flake.nix, flake.lock, bench/nix/**, .github/workflows/nix-bench.yml]
 
 permissions:
   contents: read
 
+# A newer push to the same branch supersedes an unfinished benchmark run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   # Lock nixpkgs once so both architectures evaluate and fetch the exact same revision.
   lock:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v4
       - uses: DeterminateSystems/nix-installer-action@main
@@ -36,9 +41,9 @@ jobs:
       matrix:
         include:
           - label: x86
-            runner: ubuntu-24.04
+            runner: ubuntu-26.04
           - label: arm
-            runner: ubuntu-24.04-arm
+            runner: ubuntu-26.04-arm
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
@@ -49,7 +54,7 @@ jobs:
       # Deliberately no Nix cache action: it would hide the substitution cost being measured.
       - name: Run nix benchmark
         run: |
-          sudo apt-get install -y --no-install-recommends bc || true
+          command -v bc >/dev/null || sudo apt-get install -y --no-install-recommends bc
           bench/nix/run.sh "${{ matrix.label }}" "${{ inputs.iterations || 3 }}"
       - uses: actions/upload-artifact@v4
         with:
@@ -58,7 +63,7 @@ jobs:
 
   summary:
     needs: nix
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
