@@ -1,0 +1,69 @@
+name: nix-bench
+
+on:
+  workflow_dispatch:
+    inputs:
+      iterations:
+        description: Timed iterations per step and runner
+        default: "3"
+  push:
+    branches: [main]
+    paths: [flake.nix, flake.lock, bench/nix/**, .github/workflows/nix-bench.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  # Lock nixpkgs once so both architectures evaluate and fetch the exact same revision.
+  lock:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@main
+      - name: Ensure flake.lock
+        run: |
+          [ -f flake.lock ] || nix flake lock path:.
+          cat flake.lock
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flake-lock
+          path: flake.lock
+
+  nix:
+    needs: lock
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: x86
+            runner: ubuntu-24.04
+          - label: arm
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: flake-lock
+      - uses: DeterminateSystems/nix-installer-action@main
+      # Deliberately no Nix cache action: it would hide the substitution cost being measured.
+      - name: Run nix benchmark
+        run: |
+          sudo apt-get install -y --no-install-recommends bc || true
+          bench/nix/run.sh "${{ matrix.label }}" "${{ inputs.iterations || 3 }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nix-${{ matrix.label }}
+          path: results/*.json
+
+  summary:
+    needs: nix
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: nix-*
+          path: results
+          merge-multiple: true
+      - run: python3 bench/summarize.py results >> "$GITHUB_STEP_SUMMARY"
