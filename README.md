@@ -14,3 +14,4 @@ Both run on every push to any branch (when benchmark-related files change), so p
 - `flake.lock` is committed so every run, on both architectures, uses the same nixpkgs revision. Update it deliberately with `nix flake update`.
 - No Nix cache action is used on purpose; it would hide the substitution cost.
 - Local run: `bench/compile/run.sh local` or `bench/nix/run.sh local` (writes `results/`).
+- `nix-bench` discards one warm-up run per step (reported as `warmup_s` in the JSON) and defaults to 10 timed iterations; override with the `iterations` input.
